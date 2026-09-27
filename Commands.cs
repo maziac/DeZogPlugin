@@ -1248,6 +1248,8 @@ namespace DeZogPlugin
             // Prepare data for the response message
             InitData(9);
 
+            // Skip 'context' value (not used at the moment)
+            CSpectSocket.GetDataByte();
             // Get object code
             var code = CSpectSocket.GetRemainingData();
             // Check state
@@ -1297,7 +1299,7 @@ namespace DeZogPlugin
             cspect.Poke((ushort)(EXEC_ASM_START_ADDR + 3), 0x00); // NOP
 
             // Overwrite memory with object code
-            byte[] codeBytes = code.ToArray();
+            byte[] codeBytes = code.ToArray(); // TODO: FIX: First byte is context (0).
             cspect.Poke(callAddress, codeBytes);
             // End with RET (0xC9)
             ushort retAddress = (ushort)(callAddress + code.Count);
@@ -1392,9 +1394,9 @@ namespace DeZogPlugin
 
 
         /**
-         * Returns the value of one TBBlue register.
+         * Returns the value of one Next registers.
          */
-        public static void GetTbblueReg()
+        public static void GetNextreg()
         {
             // Get register
             byte reg = CSpectSocket.GetDataByte();

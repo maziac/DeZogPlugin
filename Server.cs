@@ -26,7 +26,7 @@ namespace DeZogPlugin
         CMD_READ_MEM = 8,
         CMD_WRITE_MEM = 9,
         CMD_SET_SLOT = 10,
-        CMD_GET_TBBLUE_REG = 11,
+        CMD_GET_NEXTREG = 11,
         CMD_SET_BORDER = 12,
         CMD_SET_BREAKPOINTS = 13,
         CMD_RESTORE_MEM = 14,
@@ -372,8 +372,8 @@ namespace DeZogPlugin
                     Commands.SetSlot();
                     break;
 
-                case DZRP.CMD_GET_TBBLUE_REG:   // 11
-                    Commands.GetTbblueReg();
+                case DZRP.CMD_GET_NEXTREG:   // 11
+                    Commands.GetNextreg();
                     break;
 
                 case DZRP.CMD_SET_BORDER:   // 12
