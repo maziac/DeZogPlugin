@@ -1384,7 +1384,7 @@ namespace DeZogPlugin
             SetByte(0b1101_1110);   // 0-7: CMD_INIT - CMD_PAUSE
             SetByte(0b0000_1110);   // 8-15: CMD_WRITE_MEM - CMD_GET_NEXTREG
             SetByte(0b1111_1111);   // 16-23: CMD_GET_SPRITES_PALETTE - CMD_INTERRUPT_ON_OFF
-            SetByte(0b0000_1111);   // 24-31: CMD_GET_SUPPORTED_COMMANDS - CMD_SET_NEXTREGS
+            SetByte(0b0001_1111);   // 24-31: CMD_GET_SUPPORTED_COMMANDS - CMD_READ_MEM_BLOCKS
             SetByte(0b0000_0000);   // 32-39: Nothing
             SetByte(0b0000_0011);   // 40-47: CMD_ADD_BREAKPOINT - CMD_REMOVE_BREAKPOINT
 
@@ -1444,8 +1444,9 @@ namespace DeZogPlugin
          */
         public static void ReadMemBlocks()
         {
-            // Reserved byte
-            CSpectSocket.GetDataByte();
+            // Skip response length (4 bytes)
+            CSpectSocket.GetDataWord();
+            CSpectSocket.GetDataWord();
             // Get memory block count
             var addrSizes = CSpectSocket.GetRemainingData();
             int count = CSpectSocket.GetRemainingDataCount() / 4;  // 2 byte address + 2 byte size
