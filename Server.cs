@@ -152,9 +152,6 @@ namespace DeZogPlugin
         {
             socket = null;
 
-            // Reset Command class.
-            Commands.Reset();
-
             // Establish the local endpoint for the socket.
             IPAddress ipAddress = IPAddress.Loopback;   // localhost
             IPEndPoint localEndPoint = new IPEndPoint(ipAddress, Port);
@@ -187,26 +184,36 @@ namespace DeZogPlugin
         /// </summary>
         protected static void AcceptCallback(IAsyncResult ar)
         {
-            // Init
-            DzrpData = new List<byte>();
-            receivedSeqno = 0;
-            Commands.Init();
+            Socket handler = null;
+            try
+            {
+                // Init
+                DzrpData = new List<byte>();
+                receivedSeqno = 0;
+                TickQueue.Execute(Commands.Init);
 
-            // Wait a little bit (for debugger to stop)
-            Thread.Sleep(500);
+                // Wait a little bit (for debugger to stop)
+                Thread.Sleep(500);
 
-            // Get the socket that handles the client request.
-            Socket listener = (Socket)ar.AsyncState;
-            Socket handler = listener.EndAccept(ar);
-            listener.Close();
+                // Get the socket that handles the client request.
+                Socket listener = (Socket)ar.AsyncState;
+                handler = listener.EndAccept(ar);
+                listener.Close();
 
-            // Create the state object.
-            StateObject state = new StateObject();
-            state.workSocket = handler;
-            handler.BeginReceive(state.buffer, 0, StateObject.BufferSize, 0, new AsyncCallback(ReadCallback), state);
-            CSpectSocket.socket = state;
-
-            Log.WriteLine("Connected.");
+                // Create the state object.
+                StateObject state = new StateObject();
+                state.workSocket = handler;
+                // Note: needs to be set before the first message is received. Otherwise the response is lost.
+                CSpectSocket.socket = state;
+                Log.WriteLine("Connected.");
+                handler.BeginReceive(state.buffer, 0, StateObject.BufferSize, 0, new AsyncCallback(ReadCallback), state);
+            }
+            catch (Exception e)
+            {
+                // E.g. the client has already disconnected
+                Log.WriteLine("{0}", e);
+                HandleError(e.Message, handler);
+            }
         }
 
 
@@ -236,8 +243,9 @@ namespace DeZogPlugin
                 {
                     // Disconnected
                     Log.WriteLine("Disconnected.");
+                    handler.Close();
                     // Stop DeZog debugging (enter CSpect debugger)
-                    Main.CSpect.Debugger(Plugin.eDebugCommand.Enter);
+                    StopAndReset();
                     // Restart listener
                     StartListening();
                     return;
@@ -286,12 +294,14 @@ namespace DeZogPlugin
                         break;
 
                     // Message completely received.
-                    ParseMessage(handler, state.Data);
+                    List<byte> message = state.Data.GetRange(0, totalLength);
+                    // Interprete it inside the Tick(), i.e. while the Z80 emulation stands still.
+                    TickQueue.Execute(() => ParseMessage(message));
                     // Next
                     state.MsgLength = 0;
-                    if (Log.Enabled)
-                        //Log.WriteLine("Count={0}, totallength={1}", state.Data.Count, totalLength);
-                        state.Data.RemoveRange(0, totalLength);
+                    //if (Log.Enabled)
+                    //    Log.WriteLine("Count={0}, totallength={1}", state.Data.Count, totalLength);
+                    state.Data.RemoveRange(0, totalLength);
                     //if (Log.Enabled)
                     //{
                     //    if(state.Data.Count<20 || state.Data.Count%1000==0)
@@ -315,8 +325,10 @@ namespace DeZogPlugin
 
         /// <summary>
         ///     One complete message from the client has been received. The message is interpreted.
+        ///     Is executed inside the Tick().
         /// </summary>
-        protected static void ParseMessage(Socket socket, List<byte> data)
+        /// <param name="data">Exactly one message, including the header.</param>
+        protected static void ParseMessage(List<byte> data)
         {
             if (Log.Enabled)
             {
@@ -463,6 +475,22 @@ namespace DeZogPlugin
 
 
         /// <summary>
+        ///     Stops the Z80 and resets the breakpoints etc.
+        ///     Is called when the connection was closed.
+        /// </summary>
+        protected static void StopAndReset()
+        {
+            // Two different ticks are used: The Z80 has not really stopped before the first Tick() is left.
+            TickQueue.Execute(() =>
+            {
+                Main.CSpect.Debugger(Plugin.eDebugCommand.Enter);
+                Commands.LeaveTick = true;
+            });
+            TickQueue.Execute(Commands.Reset);
+        }
+
+
+        /// <summary>
         ///     Prints an error text and disconnects.
         /// </summary>
         protected static void HandleError(string text, Socket socket = null)
@@ -479,6 +507,7 @@ namespace DeZogPlugin
                 }
                 catch (Exception) { }
                 ;   // Catch exception because the socket may already be disconnected.
+                StopAndReset();
                 // Restart listener
                 StartListening();
             }
@@ -603,8 +632,16 @@ namespace DeZogPlugin
                 WriteResp(byteData);
             // Begin sending the data to the remote device.
             Socket handler = CSpectSocket.socket.workSocket;
-            handler.BeginSend(byteData, 0, byteData.Length, 0,
-                new AsyncCallback(SendCallback), handler);
+            try
+            {
+                handler.BeginSend(byteData, 0, byteData.Length, 0,
+                    new AsyncCallback(SendCallback), handler);
+            }
+            catch (Exception e)
+            {
+                // Connection has just been closed. Is handled in ReadCallback.
+                Log.WriteLine("{0}", e.Message);
+            }
         }
 
 
@@ -625,7 +662,7 @@ namespace DeZogPlugin
             }
             catch (Exception e)
             {
-                Log.WriteLine(e.ToString());
+                Log.WriteLine("{0}", e);
             }
         }
 

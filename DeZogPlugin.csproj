@@ -39,7 +39,7 @@
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Xml" />
     <Reference Include="Plugin">
-      <HintPath>..\CSpect3_3_1_0\Plugin.dll</HintPath>
+      <HintPath>..\CSpect4_5_1_0\Plugin.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>
@@ -48,6 +48,7 @@
     <Compile Include="Settings.cs" />
     <Compile Include="Server.cs" />
     <Compile Include="Commands.cs" />
+    <Compile Include="TickQueue.cs" />
     <Compile Include="Log.cs" />
   </ItemGroup>
   <ItemGroup>

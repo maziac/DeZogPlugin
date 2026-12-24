@@ -48,6 +48,8 @@ namespace DeZogPlugin
 
             Log.WriteLine("v{0} started. DZRP v{1}. Logging {2}. ", version, dzrpVersion, Log.Enabled? "enabled" : "disabled");
 
+            // Is called by CSpect, i.e. no Tick() can happen in parallel
+            Commands.Reset();
             //Server.Listen(Settings.Port);
             CSpectSocket.Port = Settings.Port;
             CSpectSocket.StartListening();
@@ -55,6 +57,29 @@ namespace DeZogPlugin
             // No ports
             List<sIO> ports = new List<sIO>();
             return ports;
+        }
+
+
+        // ******************************************************************************************
+        /// <summary>
+        ///     Returns the name of the plugin. Required since CSpect 4.
+        ///     Note: is 'virtual' to be found by CSpect no matter against which Plugin.dll it was built.
+        /// </summary>
+        // ******************************************************************************************
+        public virtual string GetName()
+        {
+            return "DeZog";
+        }
+
+
+        // ******************************************************************************************
+        /// <summary>
+        ///     Returns a short description of the plugin. Required since CSpect 4.
+        /// </summary>
+        // ******************************************************************************************
+        public virtual string GetDescription()
+        {
+            return "Connects CSpect to the DeZog debugger (VS Code).";
         }
 
 
@@ -73,11 +98,14 @@ namespace DeZogPlugin
         // ******************************************************************************************
         /// <summary>
         ///     Called every frame. I.e. interrupt.
+        ///     The Z80 emulation stands still during this call. Therefore all commands
+        ///     received from DeZog are executed here.
         /// </summary>
         // ******************************************************************************************
         public void Tick()
         {
-            Commands.Tick();
+            bool expectCommand = Commands.Tick();
+            TickQueue.Process(expectCommand);
         }
 
         // ******************************************************************************************

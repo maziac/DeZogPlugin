@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0
+- All commands are now executed inside CSpect's Tick(), i.e. while the Z80 emulation stands still. Before, commands could interfere with a running program.
+- Built against CSpect 4.5.1.0. Added GetName() and GetDescription(). The dll also works with CSpect 3.3.1.0.
+- Fixed: Reading the sprites palette changed colors of the debugged program.
+- Fixed: The interrupts were disabled after connecting.
+- Fixed #5: The plugin did not work if logging was disabled.
+- CMD_GET_SPRITES_CLIP_WINDOW_AND_CONTROL: does not change the clip window index anymore.
+- CMD_EXEC_ASM: does not send pause notifications anymore and restores the selected nextreg (port 0x243B).
+- CMD_WRITE_BANK: fixed missing return in case of a wrong bank size.
+- CMD_INIT: the program name is now 0-terminated.
+- Errors during connecting or in the settings file are now logged.
+
 ## 2.4.0
 - Support for DZRP 2.2.0. Added DZRP commands:
   - CMD_GET_SUPPORTED_COMMANDS

@@ -87,6 +87,22 @@ namespace DeZogPlugin
         // The address to use for execution.
         protected static int EXEC_ASM_START_ADDR = 0x8000;
 
+        // True while the code of CMD_EXEC_ASM is being executed.
+        // This lasts at least until the next Tick() because the Z80 does not run during Tick().
+        protected static bool ExecAsmActive = false;
+        // Used to restore the state after CMD_EXEC_ASM.
+        protected static Plugin.Z80Regs ExecAsmSavedRegs;
+        protected static byte[] ExecAsmSavedMemory;
+
+        // The port to select a nextreg.
+        const ushort IO_NEXTREG_REG = 0x243B;
+
+        // Set by commands that require the Z80 to run. I.e. Tick() should be left.
+        public static bool LeaveTick = false;
+
+        // Set when a pause notification was sent.
+        protected static bool NotificationSent = false;
+
         /**
          * General initalization function.
          */
@@ -104,12 +120,16 @@ namespace DeZogPlugin
                 cspect.Debugger(Plugin.eDebugCommand.Enter);
                 // Clear any pending interrupt
                 var regs = cspect.GetRegs();
-                var prevRegs = regs;
+                // Note: Z80Regs is a class, i.e. assigning it to another variable does not copy it.
+                bool prevIff1 = regs.IFF1;
+                bool prevIff2 = regs.IFF2;
                 regs.IFF1 = false;
                 regs.IFF2 = false;
                 cspect.SetRegs(regs);   // This seems to clear a pending interrupt
                 // Restore original value
-                cspect.SetRegs(prevRegs);
+                regs.IFF1 = prevIff1;
+                regs.IFF2 = prevIff2;
+                cspect.SetRegs(regs);
             }
         }
 
@@ -122,6 +142,10 @@ namespace DeZogPlugin
         {
             lock (lockObj)
             {
+                // Connection might have been lost during CMD_EXEC_ASM
+                if (ExecAsmActive)
+                    RestoreAfterExecAsm();
+                LeaveTick = false;
                 BreakpointMap = null;
                 LastBreakpointId = 0;
                 TmpBreakpoint1 = -1;
@@ -249,89 +273,6 @@ namespace DeZogPlugin
         }
 
 
-        /**
-         * Checks if registers have changed.
-         * Not all registers are tested.
-         * Only R and PC.
-         */
-        protected static bool RegsChanged(Plugin.Z80Regs r1, Plugin.Z80Regs r2)
-        {
-            return (r1.PC != r2.PC) || (r1.R != r2.R);
-        }
-
-
-        /**
-         * Used to execute an action but make sure that the CPU is stopped before.
-         * If the CPU was running before it will be restarted.
-         * If breakpoints are found on stop a notification will be sent.
-         */
-        public static void ExecuteStopped(Action action)
-        {
-            // The lock is required, otherwise CpuRunning can be set here and the Tick() jumps in
-            // between "CpuRunning = true/false" and "eDebugCommand.Run/Enter"
-            lock (lockObj)
-            {
-                // Is required. Otherwise a stop could be missed because the tick is called only
-                // every 20ms. If start/stop happens within this timeframe it would not be recognized.
-                //CpuRunning = start;
-
-                // Get previous debug state
-                var cspect = Main.CSpect;
-                var prevDbgState = cspect.Debugger(Plugin.eDebugCommand.GetState);  // 0 = runnning
-                bool prevRunning = (prevDbgState == 0);
-
-                // Loop and wait until executed
-                if (prevRunning)
-                {
-                    var dbgCommand = Plugin.eDebugCommand.Enter;
-                    var prevRegs = cspect.GetRegs();
-                    while (true)
-                    {
-                        // Run or stop
-                        cspect.Debugger(dbgCommand);
-                        // Wait a little bit
-                        Thread.Sleep(1);    // in ms  // DOES NOT WORK: If I wait too long in this function CSpect behaves oddly. E.g. changes memory, restarts Z80, ...
-                        // Checks registers
-                        var curRegs = cspect.GetRegs();
-                        if (!RegsChanged(prevRegs, curRegs))
-                        {
-                            // Check if done
-                            var debugState = cspect.Debugger(Plugin.eDebugCommand.GetState);
-                            bool running = (debugState == 0);
-                            if (!running)
-                                break;
-                        }
-                        prevRegs = curRegs;
-                    }
-                }
-
-                // Execute the action
-                action();
-
-                // If previously running get back to the old state
-                if (prevRunning)
-                {
-                    // If changed to 'stop' then check the breakpoints
-                    CheckIfBreakpointHit(false);
-                    // Restart
-                    var dbgCommand = Plugin.eDebugCommand.Run;
-                    while (true)
-                    {
-                        // Run or stop
-                        cspect.Debugger(dbgCommand);
-                        // Check if done
-                        var debugState = cspect.Debugger(Plugin.eDebugCommand.GetState);
-                        bool running = (debugState == 0);
-                        if (running)
-                            break;
-                        // Else wait a little bit
-                        Thread.Sleep(1);    // in ms
-                    }
-                }
-            }
-        }
-
-
         //static bool run = false;
         //static Plugin.Z80Regs prevRegs = Main.CSpect.GetRegs();
         //static int prevMem = 0;
@@ -340,8 +281,10 @@ namespace DeZogPlugin
         /**
          * Called on every tick.
          * Every 20ms.
+         * @returns true if a command from DeZog is expected very soon. I.e. if DeZog was just
+         * informed about a break or if it just got the result of CMD_EXEC_ASM.
          */
-        public static void Tick()
+        public static bool Tick()
         {
             /*
             var cspect = Main.CSpect;
@@ -386,7 +329,13 @@ namespace DeZogPlugin
 
             // Return if not initialized
             if (BreakpointMap == null)
-                return;
+                return false;
+
+            // Wait for the end of CMD_EXEC_ASM. DeZog is not informed about this start/stop.
+            if (ExecAsmActive)
+                return FinishExecAsm();
+
+            NotificationSent = false;
 
             // Check if debugger state changed
             lock (lockObj)
@@ -406,6 +355,25 @@ namespace DeZogPlugin
                     }
                 }
             }
+            return NotificationSent;
+        }
+
+
+        /**
+         * Returns true if the Z80 is running (or should run).
+         */
+        public static bool IsCpuRunning()
+        {
+            return ExecAsmActive || IsCpuRunningRaw();
+        }
+
+
+        /**
+         * Returns the running state of CSpect's debugger.
+         */
+        protected static bool IsCpuRunningRaw()
+        {
+            return Main.CSpect.Debugger(Plugin.eDebugCommand.GetState) == 0;
         }
 
 
@@ -560,7 +528,7 @@ namespace DeZogPlugin
             // Clear breakpoints
             ClearAllBreakAndWatchpoints();
             // Return values
-            int length = 1 + 3 + Main.ProgramName.Length + 1;
+            int length = 1 + 3 + 1 + Main.ProgramName.Length + 1;   // Incl. terminating 0
             InitData(length);
             SetByte(0);   // No error
             SetBuffer(DZRP_VERSION);
@@ -706,6 +674,7 @@ namespace DeZogPlugin
                 SetByte(1);   // Error
                 SetString(errorString);
                 CSpectSocket.SendResponse(Data);
+                return;
             }
 
             // Get bank number
@@ -875,6 +844,7 @@ namespace DeZogPlugin
                     // Run
                     ManualBreak = false;
                     StartCpu(true);
+                    LeaveTick = true;
                     break;
             }
         }
@@ -1201,52 +1171,21 @@ namespace DeZogPlugin
 
 
         /**
-         * Execute dbugger comamnd (run, enter (stop), stepOver ...)
-         * and wait until it finished.
-         */
-        protected static void DbgExec(Plugin.eDebugCommand dbgCmd)
-        {
-            bool shouldRun = (dbgCmd == Plugin.eDebugCommand.Run);
-            var cspect = Main.CSpect;
-
-            // Debugger execute
-            cspect.Debugger(dbgCmd);
-
-            // Wait until finished
-            bool running;
-            do
-            {
-                // Wait a little bit
-                Thread.Sleep(1);    // ms.
-                // Check if done
-                var debugState = cspect.Debugger(Plugin.eDebugCommand.GetState); // 0 = running
-                running = (debugState == 0);
-                //Log.WriteLine("DbgExec: debugState={0}", debugState);
-            } while (running != shouldRun);
-        }
-
-
-        /**
          * Executes a short piece of assembler object code.
          * Saves and clears the breakpoints.
          * Saves the registers.
          * Saves a piece of data from the memory.
          * Replaces it with
-         * - a CALL to an address with the received code
+         * - a CALL to a wrapper that calls the received code and restores the selected nextreg
          * - the received code
          * - a RET at the end of the received code
-         * Executes it, by stepping over the CALL. (No need to create a temporary breakpoint and potentially get in conflict with the Tick method.)
-         * Restores the saved memory.
-         * Restores the registers.
-         * Restores the breakpoints.
+         * Executes it, by stepping over the CALL. (No need to create a temporary breakpoint.)
+         * The Z80 does not run before Tick() is left. The rest is done in FinishExecAsm().
          */
         public static void ExecAsm()
         {
             if (Log.Enabled)
                 Log.WriteLine("ExecAsm entered");
-
-            // Prepare data for the response message
-            InitData(9);
 
             // Skip 'context' value (not used at the moment)
             CSpectSocket.GetDataByte();
@@ -1268,6 +1207,7 @@ namespace DeZogPlugin
             if (errorCode != 0)
             {
                 // Return an error
+                InitData(9);
                 SetByte(errorCode); // Error
                 SetWord(0); // AF
                 SetWord(0); // BC
@@ -1282,24 +1222,45 @@ namespace DeZogPlugin
             cspect.Debugger(Plugin.eDebugCommand.ClearAllBreakpoints);
 
             // Save registers ad interrupt state
-            var saveRegs = cspect.GetRegs();
+            ExecAsmSavedRegs = cspect.GetRegs();
+
+            // Save the selected nextreg. The debugged program might have been interrupted between
+            // selecting (0x243B) and accessing (0x253B) a nextreg and the code might select another one.
+            // Note: CSpect's OutPort() does not change the selection of the Z80. Therefore it is
+            // restored by Z80 code.
+            byte nextregSelect = cspect.InPort(IO_NEXTREG_REG);
 
             // Save memory
             int callCodeCount = 4;
+            int wrapperCount = 15;
             int retCount = 1;
             int stackCount = 100;
-            int totalUsedMemory = PAYLOAD_EXEC_ASM + callCodeCount + retCount + stackCount;
-            var savedMemory = cspect.Peek((ushort)EXEC_ASM_START_ADDR, totalUsedMemory);
+            int totalUsedMemory = PAYLOAD_EXEC_ASM + callCodeCount + wrapperCount + retCount + stackCount;
+            ExecAsmSavedMemory = cspect.Peek((ushort)EXEC_ASM_START_ADDR, totalUsedMemory);
 
             // Use 4 byte for CALL+NOP
-            ushort callAddress = (ushort)(EXEC_ASM_START_ADDR + callCodeCount);
-            cspect.Poke((ushort)EXEC_ASM_START_ADDR, 0xCD); // CALL
-            cspect.Poke((ushort)(EXEC_ASM_START_ADDR + 1), (byte)(callAddress & 0xFF)); // low(callAddress)
-            cspect.Poke((ushort)(EXEC_ASM_START_ADDR + 2), (byte)(callAddress >> 8)); // high(callAddress)
-            cspect.Poke((ushort)(EXEC_ASM_START_ADDR + 3), 0x00); // NOP
+            ushort wrapperAddress = (ushort)(EXEC_ASM_START_ADDR + callCodeCount);
+            cspect.Poke((ushort)EXEC_ASM_START_ADDR, new byte[] {
+                0xCD, (byte)(wrapperAddress & 0xFF), (byte)(wrapperAddress >> 8),   // CALL wrapper
+                0x00    // NOP
+            });
+
+            // The wrapper calls the object code and restores the selected nextreg afterwards
+            ushort callAddress = (ushort)(wrapperAddress + wrapperCount);
+            cspect.Poke(wrapperAddress, new byte[] {
+                0xCD, (byte)(callAddress & 0xFF), (byte)(callAddress >> 8), // CALL object code
+                0xF5,   // PUSH AF
+                0xC5,   // PUSH BC
+                0x01, (byte)(IO_NEXTREG_REG & 0xFF), (byte)(IO_NEXTREG_REG >> 8),   // LD BC,IO_NEXTREG_REG
+                0x3E, nextregSelect,    // LD A,nextregSelect
+                0xED, 0x79, // OUT (C),A
+                0xC1,   // POP BC
+                0xF1,   // POP AF
+                0xC9    // RET
+            });
 
             // Overwrite memory with object code
-            byte[] codeBytes = code.ToArray(); // TODO: FIX: First byte is context (0).
+            byte[] codeBytes = code.ToArray();
             cspect.Poke(callAddress, codeBytes);
             // End with RET (0xC9)
             ushort retAddress = (ushort)(callAddress + code.Count);
@@ -1317,41 +1278,69 @@ namespace DeZogPlugin
             if (Log.Enabled)
                 Log.WriteLine("ExecAsm: before Stepover");
 
-            // Run
-            DbgExec(Plugin.eDebugCommand.StepOver);
+            // Run, the Z80 starts when Tick() is left.
+            ExecAsmActive = true;
+            LeaveTick = true;
+            cspect.Debugger(Plugin.eDebugCommand.StepOver);
+        }
+
+
+        /**
+         * Is called on every Tick() after ExecAsm() was called.
+         * Checks if the code has been executed. If so:
+         * Restores the saved memory.
+         * Restores the registers.
+         * Restores the breakpoints.
+         * Sends the response.
+         * @returns true if finished.
+         */
+        protected static bool FinishExecAsm()
+        {
+            var cspect = Main.CSpect;
+            var resultRegs = cspect.GetRegs();
+            if (IsCpuRunningRaw() || resultRegs.PC == EXEC_ASM_START_ADDR)
+                return false;   // Not started yet or still running
 
             if (Log.Enabled)
-                Log.WriteLine("ExecAsm: after Stepover");
-
+                Log.WriteLine("ExecAsm: finished, PC=0x{0:X4}", resultRegs.PC);
 
             // Save the resulting registers for the response
-            var resultRegs = cspect.GetRegs();
-
-            if (Log.Enabled)
-                Log.WriteLine(" PC=0x{0:X4}", resultRegs.PC);
-
-            // Restore memory
-            cspect.Poke((ushort)EXEC_ASM_START_ADDR, savedMemory);
-
-            // Restore regs and interrupt state
-            cspect.SetRegs(saveRegs);
-
-            // Restore breakpoints
-            foreach (var bp in BreakpointMap)
-                SetBreakpointRaw(bp.Value);
-
-            // No error
-            SetByte(0);
+            InitData(9);
+            SetByte(0); // No error
             SetWord(resultRegs.AF); // AF
             SetWord(resultRegs.BC); // BC
             SetWord(resultRegs.DE); // DE
             SetWord(resultRegs.HL); // HL
 
+            RestoreAfterExecAsm();
+
             // Respond
             CSpectSocket.SendResponse(Data);
-            if (Log.Enabled)
-                Log.WriteLine("ExecAsm left");
+            return true;
         }
+
+
+        /**
+         * Restores memory, registers and breakpoints after CMD_EXEC_ASM.
+         */
+        protected static void RestoreAfterExecAsm()
+        {
+            var cspect = Main.CSpect;
+            // Restore memory
+            cspect.Poke((ushort)EXEC_ASM_START_ADDR, ExecAsmSavedMemory);
+            // Restore regs and interrupt state
+            cspect.SetRegs(ExecAsmSavedRegs);
+            // Restore breakpoints
+            if (BreakpointMap != null)
+            {
+                foreach (var bp in BreakpointMap)
+                    SetBreakpointRaw(bp.Value);
+            }
+            ExecAsmSavedMemory = null;
+            ExecAsmSavedRegs = null;
+            ExecAsmActive = false;
+        }
+
 
         /**
          * Turns the interrupt on or off.
@@ -1484,36 +1473,19 @@ namespace DeZogPlugin
             // Prepare data
             InitData(2 * 256);
 
-            // Store current values
+            // Note: The colors are not read through the nextregs 0x40, 0x41, 0x43 and 0x44:
+            // The auto-incremented palette index and the state of a started 9 bit write (0x44)
+            // cannot be read back. I.e. it would not be possible to restore them and a program
+            // that is just writing the palette would write to the wrong colors.
             var cspect = Main.CSpect;
-            byte eUlaCtrlReg = cspect.GetNextRegister(0x43);
-            byte indexReg = cspect.GetNextRegister(0x40);
-            byte colorReg = cspect.GetNextRegister(0x41);
-            // Bit 7: 0=first (8bit color), 1=second (9th bit color)
-            byte machineReg = cspect.GetNextRegister(0x03);
-            // Select sprites
-            byte selSprites = (byte)((eUlaCtrlReg & 0x0F) | 32 | (paletteIndex << 6));
-            cspect.SetNextRegister(0x43, selSprites); // Resets also 0x44
-                                                      // Read palette
+            // Palettes: 2 = first sprites palette, 6 = second sprites palette
+            int palette = (paletteIndex == 0) ? 2 : 6;
             for (int i = 0; i < 256; i++)
             {
-                // Set index
-                cspect.SetNextRegister(0x40, (byte)i);
-                // Read color
-                byte colorMain = cspect.GetNextRegister(0x41);
-                SetByte(colorMain);
-                byte color9th = cspect.GetNextRegister(0x44);
-                SetByte(color9th);
-                //Log.WriteLine("Palette index={0}: 8bit={1}, 9th bit={2}", i, colorMain, color9th);
-            }
-            // Restore values
-            cspect.SetNextRegister(0x43, eUlaCtrlReg);
-            cspect.SetNextRegister(0x40, indexReg);
-            if ((machineReg & 0x80) != 0)
-            {
-                // Bit 7 set, increase 0x44 index.
-                // Write it to increase the index
-                cspect.SetNextRegister(0x44, colorReg);
+                // 9 bit color: RRRGGGBBB
+                uint color = cspect.GetColour(palette, i);
+                SetByte((int)(color >> 1) & 0xFF);  // RRRGGGBB
+                SetByte((int)(color & 0x01));   // Lowest blue bit
             }
 
             // Respond
@@ -1585,18 +1557,11 @@ namespace DeZogPlugin
          */
         public static void GetSpritesClipWindow()
         {
-            // Get index (for restoration)
+            // Get clip window. The index is passed directly, i.e. the index in reg. 0x1C is not changed.
             var cspect = Main.CSpect;
-            int prevIndex = cspect.GetNextRegister(0x1C);
-            prevIndex = (prevIndex >> 2) & 0x03;
-            // Get clip window
             byte[] clip = new byte[5];
             for (int i = 0; i < 4; i++)
-            {
-                byte value = cspect.GetNextRegister(0x19); // xl
-                clip[(prevIndex + i) % 4] = value;
-                cspect.SetNextRegister(0x19, value);  // Increment index
-            }
+                clip[i] = cspect.GetNextRegister(0x19, i);
             clip[4] = cspect.GetNextRegister(0x15); // sprite control register
             if (Log.Enabled)
                 Log.WriteLine("Clip: xl={0}, xr={1}, yt={2}, yb={3}, control={4:X2}", clip[0], clip[1], clip[2], clip[3], clip[4]);
@@ -1661,6 +1626,7 @@ namespace DeZogPlugin
 
             // Respond
             CSpectSocket.Send(data);
+            NotificationSent = true;
         }
     }
 }

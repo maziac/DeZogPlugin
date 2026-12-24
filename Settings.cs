@@ -42,9 +42,11 @@ namespace DeZogPlugin
                     reader.Close();
                 }
             }
-            catch (Exception /*exc*/)
+            catch (Exception e)
             {
                 // Maybe file does not exist.
+                if (File.Exists(fileName))
+                    Log.WriteLine("Could not read '{0}', using default settings. {1}", fileName, e.Message);
                 settings = new Settings();
             }
 
