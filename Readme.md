@@ -62,10 +62,15 @@ In the CSpect directory a link can be made (ln) to the dll, so it is not require
 
 ## GitHub Action
 
-The action [Build](.github/workflows/build.yml) builds the plugin on Windows. The DLL can be downloaded as artifact of the action run (the same DLL works also with Mono on macOS and Linux).
-It runs on each push to main, for pull requests and manually.
+The action [Build](.github/workflows/build.yml) builds the plugin on Windows (the same DLL works also with Mono on macOS and Linux).
+It runs on each push to main, for pull requests, manually and once a day.
 
-Additionally it looks once a day on the [CSpect page](https://mdf200.itch.io/cspect) for a new public CSpect version. If there is one, the plugin is built against it.
+On the main branch it creates a [release](https://github.com/maziac/DeZogPlugin/releases) automatically if
+
+- the version in Properties/AssemblyInfo.cs is higher than all released versions. The release notes are taken from the section of this version in Changelog.md.
+- there is a new public version on the [CSpect page](https://mdf200.itch.io/cspect). The 3rd number of the last released version is incremented, e.g. 3.0.0 -> 3.0.1. The number is not changed in the source code.
+
+So for own changes increment the 1st or 2nd number, e.g. 3.0.0 -> 3.1.0.
 
 To download CSpect the action requires an itch.io API key. It is created in the [itch.io settings](https://itch.io/user/settings/api-keys) and has to be stored in the GitHub repository as action secret `ITCHIO_API_KEY`.
 

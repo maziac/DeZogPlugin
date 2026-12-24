@@ -18,6 +18,10 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2025
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      cspect: ${{ steps.cspect.outputs.version }}
     timeout-minutes: 15
     defaults:
       run:
@@ -32,6 +36,17 @@ jobs:
           version=$(python .github/scripts/cspect.py version | tr -d '\r')
           echo "Latest public CSpect: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # A new release is required for a new plugin version and for a new CSpect version.
+      - name: Determine plugin version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CSPECT: ${{ steps.cspect.outputs.version }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          mkdir dist
+          python .github/scripts/release.py "$CSPECT" releases.json dist/notes.md | tr -d '\r' | tee -a "$GITHUB_OUTPUT"
 
       # The Plugin.dll is only stored in the cache, it belongs to CSpect and is not published here.
       - name: Get Plugin.dll from cache
@@ -48,13 +63,13 @@ jobs:
           VERSION: ${{ steps.cspect.outputs.version }}
         run: python .github/scripts/cspect.py download "$VERSION" cspect
 
-      # The daily run ends here if there is no new CSpect version.
+      # The daily run ends here if no new release is required.
       - uses: microsoft/setup-msbuild@v3
-        if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
 
       # Visual Studio 2026 does not contain the .NET Framework 4.5.2 reference assemblies anymore.
       - name: Get .NET Framework 4.5.2 reference assemblies
-        if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
         env:
           URL: https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net452/1.0.3/microsoft.netframework.referenceassemblies.net452.1.0.3.nupkg
           SHA256: 4533ee146f03ee09f020d12812d02a9959b8a135bc2b867ceefd68e030de2cc2
@@ -64,25 +79,50 @@ jobs:
           python -m zipfile -e net452.zip net452
 
       - name: Build
-        if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
         shell: pwsh
-        run: msbuild DeZogPlugin.csproj "-p:Configuration=Release" "-p:ReferencePath=$PWD\cspect" "-p:TargetFrameworkRootPath=$PWD\net452\build" "-v:minimal" "-nologo"
+        env:
+          VERSION: ${{ steps.cspect.outputs.version }}
+        run: msbuild DeZogPlugin.csproj "-p:Configuration=Release" "-p:CSpectVersion=$env:VERSION" "-p:ReferencePath=$PWD\cspect" "-p:TargetFrameworkRootPath=$PWD\net452\build" "-v:minimal" "-nologo"
+
+      - name: Collect files
+        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
+        run: cp bin/Release/DeZogPlugin.dll Changelog.md License.md Readme.md dist/
 
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
         with:
-          name: DeZogPlugin-CSpect${{ steps.cspect.outputs.version }}
-          path: |
-            bin/Release/DeZogPlugin.dll
-            Changelog.md
-            License.md
-            Readme.md
+          name: DeZogPlugin-v${{ steps.plan.outputs.version }}-CSpect${{ steps.cspect.outputs.version }}
+          path: dist/
           if-no-files-found: error
 
-      # Saved after the build: If the build fails the next daily run tries (and reports) it again.
       - name: Save Plugin.dll in cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: cspect/Plugin.dll
           key: cspect-plugin-dll-${{ steps.cspect.outputs.version }}
+
+  # Only this job is allowed to change the repository.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          CSPECT: ${{ needs.build.outputs.cspect }}
+        run: |
+          gh release create "v$VERSION" dist/DeZogPlugin.dll \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION for CSpect $CSPECT" --notes-file dist/notes.md

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using Plugin;
@@ -46,7 +47,7 @@ namespace DeZogPlugin
             Settings = Settings.Load();
             Log.Enabled = Settings.LogEnabled;
 
-            Log.WriteLine("v{0} started. DZRP v{1}. Logging {2}. ", version, dzrpVersion, Log.Enabled? "enabled" : "disabled");
+            Log.WriteLine("v{0} (built against CSpect {1}) started. DZRP v{2}. Logging {3}. ", version, GetCSpectBuildVersion(), dzrpVersion, Log.Enabled? "enabled" : "disabled");
 
             // Is called by CSpect, i.e. no Tick() can happen in parallel
             Commands.Reset();
@@ -57,6 +58,19 @@ namespace DeZogPlugin
             // No ports
             List<sIO> ports = new List<sIO>();
             return ports;
+        }
+
+
+        // ******************************************************************************************
+        /// <summary>
+        ///     Returns the CSpect version the plugin was built against (not the running version).
+        ///     It is set in DeZogPlugin.csproj.
+        /// </summary>
+        // ******************************************************************************************
+        static string GetCSpectBuildVersion()
+        {
+            return typeof(Main).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "CSpectVersion")?.Value ?? "unknown";
         }
 
 

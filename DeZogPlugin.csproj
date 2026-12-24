@@ -11,6 +11,8 @@
     <AssemblyName>DeZogPlugin</AssemblyName>
     <TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
+    <!-- The CSpect version to build against. Is shown in the start message of the plugin. -->
+    <CSpectVersion Condition=" '$(CSpectVersion)' == '' ">4.5.1.0</CSpectVersion>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <DebugSymbols>true</DebugSymbols>
@@ -39,7 +41,7 @@
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Xml" />
     <Reference Include="Plugin">
-      <HintPath>..\CSpect4_5_1_0\Plugin.dll</HintPath>
+      <HintPath>..\CSpect$(CSpectVersion.Replace('.', '_'))\Plugin.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>
@@ -61,6 +63,18 @@
     <Folder Include="Releases\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- Plugin.dll itself does not contain the CSpect version, so store it in the plugin. -->
+  <Target Name="WriteCSpectVersion" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <CSpectVersionAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>CSpectVersion</_Parameter1>
+        <_Parameter2>$(CSpectVersion)</_Parameter2>
+      </CSpectVersionAttribute>
+    </ItemGroup>
+    <WriteCodeFragment Language="C#" OutputFile="$(IntermediateOutputPath)CSpectVersion.cs" AssemblyAttributes="@(CSpectVersionAttribute)">
+      <Output TaskParameter="OutputFile" ItemName="Compile" />
+    </WriteCodeFragment>
+  </Target>
   <PropertyGroup>
     <PostBuildEvent>
     </PostBuildEvent>

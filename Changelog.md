@@ -11,7 +11,8 @@
 - CMD_EXEC_ASM: does not send pause notifications anymore and restores the selected nextreg (port 0x243B).
 - CMD_WRITE_BANK: fixed missing return in case of a wrong bank size.
 - CMD_INIT: the program name is now 0-terminated.
-- Added a GitHub action that builds the plugin on Windows against the latest public CSpect version.
+- The start message shows the CSpect version the plugin was built against.
+- Added a GitHub action that builds the plugin on Windows and creates a new release for each new public CSpect version.
 - Errors during connecting or in the settings file are now logged.
 
 ## 2.4.0
