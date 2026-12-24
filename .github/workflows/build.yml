@@ -17,7 +17,6 @@ concurrency:
 
 jobs:
   build:
-    # Note: contains the targeting pack for .NET Framework 4.5.2
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -53,9 +52,21 @@ jobs:
       - uses: microsoft/setup-msbuild@v3
         if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
 
+      # Visual Studio 2026 does not contain the .NET Framework 4.5.2 reference assemblies anymore.
+      - name: Get .NET Framework 4.5.2 reference assemblies
+        if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
+        env:
+          URL: https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net452/1.0.3/microsoft.netframework.referenceassemblies.net452.1.0.3.nupkg
+          SHA256: 4533ee146f03ee09f020d12812d02a9959b8a135bc2b867ceefd68e030de2cc2
+        run: |
+          curl -sSfL --retry 3 -o net452.zip "$URL"
+          echo "$SHA256 *net452.zip" | sha256sum -c -
+          unzip -q net452.zip -d net452
+
       - name: Build
         if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
-        run: msbuild DeZogPlugin.csproj -p:Configuration=Release "-p:ReferencePath=$(pwd -W)/cspect" -v:minimal -nologo
+        shell: pwsh
+        run: msbuild DeZogPlugin.csproj "-p:Configuration=Release" "-p:ReferencePath=$PWD\cspect" "-p:TargetFrameworkRootPath=$PWD\net452\build" "-v:minimal" "-nologo"
 
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
