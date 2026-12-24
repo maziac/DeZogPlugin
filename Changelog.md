@@ -1,6 +1,7 @@
 # Changelog
 
 ## 3.0.0
+- **Note: This version works only together with DeZog >= 3.8.0.**
 - All commands are now executed inside CSpect's Tick(), i.e. while the Z80 emulation stands still. Before, commands could interfere with a running program.
 - Built against CSpect 4.5.1.0. Added GetName() and GetDescription(). The dll also works with CSpect 3.3.1.0.
 - Fixed: Reading the sprites palette changed colors of the debugged program.
@@ -10,6 +11,7 @@
 - CMD_EXEC_ASM: does not send pause notifications anymore and restores the selected nextreg (port 0x243B).
 - CMD_WRITE_BANK: fixed missing return in case of a wrong bank size.
 - CMD_INIT: the program name is now 0-terminated.
+- Added a GitHub action that builds the plugin on Windows against the latest public CSpect version.
 - Errors during connecting or in the settings file are now logged.
 
 ## 2.4.0

@@ -12,6 +12,8 @@ This repo here is only for reference.
 This Dezog CSpect Plugin allows to connect [DeZog](https://github.com/maziac/DeZog) with [CSpect](http://www.cspect.org).
 I.e. you can use the DeZog IDE and run/debug your program in CSpect.
 
+**Note: DeZogPlugin 3.0.0 and later work only together with DeZog >= 3.8.0.**
+
 This plugin establishes a listening socket.
 DeZog will connect to this socket when a debug session is started.
 
@@ -57,6 +59,15 @@ If the Plugin.dll changes, a new version of CSpect the DeZog plugin needs to be 
 Therefore the Plugin.dll needs to be referenced inside the DeZog plugin project.
 In the CSpect directory a link can be made (ln) to the dll, so it is not required each time to copy the dll.
 (Note: a macOS link via desktop is not working, use commandline "ln -s".)
+
+## GitHub Action
+
+The action [Build](.github/workflows/build.yml) builds the plugin on Windows. The DLL can be downloaded as artifact of the action run (the same DLL works also with Mono on macOS and Linux).
+It runs on each push to main, for pull requests and manually.
+
+Additionally it looks once a day on the [CSpect page](https://mdf200.itch.io/cspect) for a new public CSpect version. If there is one, the plugin is built against it.
+
+To download CSpect the action requires an itch.io API key. It is created in the [itch.io settings](https://itch.io/user/settings/api-keys) and has to be stored in the GitHub repository as action secret `ITCHIO_API_KEY`.
 
 ## Release vs. Debug build
 
