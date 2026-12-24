@@ -2,9 +2,14 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      cspect:
+        description: Look for a new CSpect version (like the daily run)
+        type: boolean
+        default: false
   # itch.io cannot inform GitHub about a new CSpect version. So look for it once a day.
   schedule:
     - cron: '17 5 * * *'
@@ -21,6 +26,9 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       release: ${{ steps.plan.outputs.release }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      latest: ${{ steps.plan.outputs.latest }}
+      base: ${{ steps.plan.outputs.base }}
       cspect: ${{ steps.cspect.outputs.version }}
     timeout-minutes: 15
     defaults:
@@ -37,16 +45,31 @@ jobs:
           echo "Latest public CSpect: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # A new release is required for a new plugin version and for a new CSpect version.
-      - name: Determine plugin version
+      # See section 'Versions and releases' in Readme.md
+      - name: Determine what to build
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           CSPECT: ${{ steps.cspect.outputs.version }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.cspect) && 'cspect' || 'source' }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
-          mkdir dist
-          python .github/scripts/release.py "$CSPECT" releases.json dist/notes.md | tr -d '\r' | tee -a "$GITHUB_OUTPUT"
+          python .github/scripts/release.py plan "$MODE" "$GITHUB_REF_NAME" "$CSPECT" releases.json | tr -d '\r' | tee -a "$GITHUB_OUTPUT"
+
+      # Either the current commit or, for a new CSpect version, the last release.
+      - name: Get sources
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.plan.outputs.base || github.sha }}
+          path: src
+
+      - name: Set version
+        if: steps.plan.outputs.base != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          CSPECT: ${{ steps.cspect.outputs.version }}
+        run: python .github/scripts/release.py prepare src "$VERSION" "$CSPECT"
 
       # The Plugin.dll is only stored in the cache, it belongs to CSpect and is not published here.
       - name: Get Plugin.dll from cache
@@ -63,13 +86,13 @@ jobs:
           VERSION: ${{ steps.cspect.outputs.version }}
         run: python .github/scripts/cspect.py download "$VERSION" cspect
 
-      # The daily run ends here if no new release is required.
+      # The daily run ends here if there is no new CSpect version.
       - uses: microsoft/setup-msbuild@v3
-        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.build == 'true'
 
       # Visual Studio 2026 does not contain the .NET Framework 4.5.2 reference assemblies anymore.
       - name: Get .NET Framework 4.5.2 reference assemblies
-        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.build == 'true'
         env:
           URL: https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net452/1.0.3/microsoft.netframework.referenceassemblies.net452.1.0.3.nupkg
           SHA256: 4533ee146f03ee09f020d12812d02a9959b8a135bc2b867ceefd68e030de2cc2
@@ -79,18 +102,21 @@ jobs:
           python -m zipfile -e net452.zip net452
 
       - name: Build
-        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.cspect.outputs.version }}
-        run: msbuild DeZogPlugin.csproj "-p:Configuration=Release" "-p:CSpectVersion=$env:VERSION" "-p:ReferencePath=$PWD\cspect" "-p:TargetFrameworkRootPath=$PWD\net452\build" "-v:minimal" "-nologo"
+        run: msbuild src/DeZogPlugin.csproj "-p:Configuration=Release" "-p:CSpectVersion=$env:VERSION" "-p:ReferencePath=$PWD\cspect" "-p:TargetFrameworkRootPath=$PWD\net452\build" "-v:minimal" "-nologo"
 
       - name: Collect files
-        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
-        run: cp bin/Release/DeZogPlugin.dll Changelog.md License.md Readme.md dist/
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          mkdir dist
+          cd src
+          cp bin/Release/DeZogPlugin.dll Changelog.md License.md Readme.md ../dist/
 
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'schedule' || steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.build == 'true'
         with:
           name: DeZogPlugin-v${{ steps.plan.outputs.version }}-CSpect${{ steps.cspect.outputs.version }}
           path: dist/
@@ -106,23 +132,59 @@ jobs:
   # Only this job is allowed to change the repository.
   release:
     needs: build
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.release == 'true'
+    if: >-
+      needs.build.outputs.release == 'true' && github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      CSPECT: ${{ needs.build.outputs.cspect }}
+      BASE: ${{ needs.build.outputs.base }}
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.base || github.sha }}
+          path: src
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
+      # Rebuild for a new CSpect version: The tag gets its own commit, it is not part of a branch.
+      # It contains the sources of the last release and the new version number.
+      # The workflow is taken from main: GitHub does not allow an action to tag a commit with a different workflow.
+      - name: Create tag for the rebuild
+        if: needs.build.outputs.base != ''
+        run: |
+          python3 .github/scripts/release.py prepare src "$VERSION" "$CSPECT"
+          rm -rf src/.github
+          cp -R .github src/.github
+          cd src
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Version $VERSION: $BASE built for CSpect $CSPECT"
+          git tag "v$VERSION"
+          git push origin "refs/tags/v$VERSION"
+
       - name: Create release
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          CSPECT: ${{ needs.build.outputs.cspect }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          LATEST: ${{ needs.build.outputs.latest }}
         run: |
-          gh release create "v$VERSION" dist/DeZogPlugin.dll \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "v$VERSION for CSpect $CSPECT" --notes-file dist/notes.md
+          python3 .github/scripts/release.py notes src "$VERSION" "$CSPECT" > notes.md
+          if ! gh release create "v$VERSION" dist/DeZogPlugin.dll \
+            --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --latest="$LATEST" \
+            --title "v$VERSION for CSpect $CSPECT" --notes-file notes.md
+          then
+            # Otherwise the next daily run could not create the tag
+            [ -z "$BASE" ] || git -C src push origin ":refs/tags/v$VERSION"
+            exit 1
+          fi

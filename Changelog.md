@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.0
+- The start message shows the full plugin version, e.g. "3.1.0-dev" or "3.1.0-rc1".
+- GitHub action: a new CSpect version leads to a new build of the last release. The main branch can be used for development.
+
 ## 3.0.0
 - **Note: This version works only together with DeZog >= 3.8.0.**
 - All commands are now executed inside CSpect's Tick(), i.e. while the Z80 emulation stands still. Before, commands could interfere with a running program.

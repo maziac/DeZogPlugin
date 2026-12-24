@@ -36,7 +36,7 @@ namespace DeZogPlugin
         // ******************************************************************************************
         public List<sIO> Init(iCSpect _CSpect)
         {
-            string version = typeof(Main).Assembly.GetName().Version.ToString();
+            string version = GetVersion();
             ProgramName = typeof(Main).Assembly.GetName().Name;
             ProgramName += " v" + version;
             string dzrpVersion = Commands.GetDzrpVersion();
@@ -58,6 +58,17 @@ namespace DeZogPlugin
             // No ports
             List<sIO> ports = new List<sIO>();
             return ports;
+        }
+
+
+        // ******************************************************************************************
+        /// <summary>
+        ///     Returns the full plugin version, e.g. "3.1.0-dev". It is set in AssemblyInfo.cs.
+        /// </summary>
+        // ******************************************************************************************
+        static string GetVersion()
+        {
+            return typeof(Main).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
         }
 
 
