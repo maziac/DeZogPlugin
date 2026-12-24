@@ -61,7 +61,7 @@ jobs:
         run: |
           curl -sSfL --retry 3 -o net452.zip "$URL"
           echo "$SHA256 *net452.zip" | sha256sum -c -
-          unzip -q net452.zip -d net452
+          python -m zipfile -e net452.zip net452
 
       - name: Build
         if: github.event_name != 'schedule' || steps.cache.outputs.cache-hit != 'true'
